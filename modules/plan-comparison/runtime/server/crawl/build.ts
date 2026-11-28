@@ -8,6 +8,8 @@ import type { OpenCodeEndpointRow, OpenCodeEstimateRow, OpenCodePricingRow } fro
 import type { OpenDesignAllowanceRow, OpenDesignCatalogModel, OpenDesignMultiplierRow, OpenDesignUsageRow } from './opendesign'
 import type { TokenHarborBoostRow, TokenHarborModel } from './tokenharbor'
 import { TOKEN_HARBOR_AGENT_CAPS, TOKEN_HARBOR_MODEL_ALIASES, TOKEN_HARBOR_OFFICE_CAPS, TOKEN_HARBOR_REQUEST_SHAPE, isAgentPassModel, isOfficePassModel, tokenHarborRequestCost, tokenHarborVendor } from './tokenharbor'
+import type { OpenkodoCatalogModel, OpenkodoLimitRow } from './openkodo'
+import { OPENKODO_MODEL_ALIASES, openkodoCatalogEntry } from './openkodo'
 import { designCreditBaseline } from './opendesign'
 import { familyReleaseDate, RELEASE_DATE_OVERRIDES } from './release-dates'
 import { indexModelsDev, modelsDevReleaseDate } from './models-dev'
@@ -35,6 +37,10 @@ export interface BuildInput {
   modelsDevJson?: string
   tokenHarborModels: TokenHarborModel[]
   tokenHarborBoosts: TokenHarborBoostRow[]
+  /** OpenKodo per-model limit rows, all plans (`planCode` splits go/pro). */
+  openkodoLimits: OpenkodoLimitRow[]
+  /** OpenKodo model catalog with rates (payload of the same public API). */
+  openkodoCatalog: OpenkodoCatalogModel[]
   fetchedAt: string
   sourceUrls: {
     goat: string
@@ -51,6 +57,8 @@ export interface BuildInput {
     tokenHarborModels: string
     /** TokenHarbor pricing page — the Agent Pass widget's Model Boost badges. */
     tokenHarborPricing: string
+    /** OpenKodo public plans API (limits, pool, windows, catalog). */
+    openkodoPlans: string
   }
 }
 
@@ -673,6 +681,114 @@ export function buildDatabase(input: BuildInput): BuiltDatabase {
         sourceUrl: input.sourceUrls.tokenHarborPricing,
         fetchedAt: input.fetchedAt,
         note: `${pass.passName} rule (≤ $${pass.caps.input} in / $${pass.caps.output} out per 1M, plus by-name${pass.planId === 'th-office' ? ', including everything the Agent Pass funds' : ''}) from https://tokenharbor.ai/docs/billing/subscription; rates from ${input.sourceUrls.tokenHarborModels}; request profile 10K in (8K cache) + 1K out = $${(tokenHarborRequestCost(gatewayModel) ?? 0).toFixed(6)}/req${multiple > 1 ? `; Model Boost ${multiple}×` : ''}${boost?.promo ? '; promo multiplier not applied (promo is in the published rate)' : ''}`
+      })
+    }
+  }
+
+  // OpenKodo Go: one shared monthly pool ($100) every model draws on, with a
+  // published per-model monthly cap on top (docs/billing: "Per-model caps
+  // apply on top of the balance ... No per-model cap exceeds the plan's own
+  // pool"), so each row carries the published cap as the usage value this pool
+  // funds on that model — the same shape as the other pool plans. The caps and
+  // the catalog rates come straight from the vendor's public plans API.
+  //
+  // Requests: the vendor's published per-model `five_hour_requests` table,
+  // taken verbatim (user decision 2026-11-28 — the table is what their pricing
+  // page displays, so the dataset mirrors it). Week/month scale by the plan's
+  // own window ratios: the weekly cap is $50 and the monthly pool $100 over
+  // the $25 5h budget → ×2 and ×4, keeping all three windows on the table's
+  // basis. Provenance of the table, for the record: it is anchored to OpenCode
+  // Go's published numbers (deepseek flash: 56,400 = OC's live 43,300 × 1.303,
+  // the vendor's "+30%" claim; GLM-5.3 ×0.55 follows the limit ratio but
+  // K3.1 Pro ×1.2 does not despite a 3.5× lower allowance — hand-assembled,
+  // not computed), which is why it does not reconcile with the monthly limits
+  // and why the previous calculator-derived numbers were replaced.
+  if (input.openkodoLimits.length > 0) {
+    const okPlan = planById('ok-go')
+    const okCatalogByCode = new Map(input.openkodoCatalog.map(model => [model.code, model]))
+    const okPricedIds = new Set<string>()
+    for (const limitRow of input.openkodoLimits) {
+      // Only the plan under comparison; the pro rows are skipped.
+      if (limitRow.planCode !== 'go') continue
+      const catalogModel = okCatalogByCode.get(limitRow.code)
+      // Membership = the vendor's live catalog: a limits code they dropped
+      // from the catalog (old snapshot pins) or marked inactive no longer
+      // exists as an offering, so it gets no row at all.
+      if (!catalogModel || !catalogModel.isActive) continue
+      const lookupId = OPENKODO_MODEL_ALIASES[limitRow.code] ?? limitRow.code
+      const displayName = catalogModel.name
+      // Dated snapshot pins (`-1017`) and bare catalog codes join the CMD
+      // catalog model; what remains is an OpenKodo-only model.
+      const modelId = resolveCatalogModelId(models, lookupId, displayName)
+        ?? resolveCatalogModelId(input.goatModels, lookupId, displayName)
+        ?? `openkodo/${slugifyModelName(limitRow.code)}`
+      if (!seenIds.has(modelId)) {
+        seenIds.add(modelId)
+        // A model resolved against the FULL CMD catalog (Pro/Max scope) keeps
+        // that entry's metadata (releaseDate, codingIndex, speed, category)
+        // instead of degrading it to an OpenKodo-only shell — same rule the
+        // OpenCode path applies.
+        const cmdEntry = input.goatModels.find(model => model.id === modelId)
+        models.push(cmdEntry ?? openkodoCatalogEntry(modelId, catalogModel))
+      }
+      // One pricing pair per resolved model id: an alias join or a repeated
+      // code must not push a second row (dedupeBy is the final backstop).
+      if (!okPricedIds.has(modelId) && (catalogModel.input != null || catalogModel.output != null)) {
+        okPricedIds.add(modelId)
+        pricing.push({
+          provider_id: 'openkodo',
+          model_id: modelId,
+          tier: 'standard',
+          peak_utc_hours: null,
+          input: catalogModel.input ?? 0,
+          output: catalogModel.output ?? 0,
+          cache_read: catalogModel.cacheRead ?? 0,
+          cache_write: catalogModel.cacheWrite
+        })
+        // A model with an off-peak window publishes both rates side by side
+        // (DeepSeek); the schedule itself is not published, so the second
+        // tier is reference data like the catalog's "peak rate underneath".
+        if ((catalogModel.offPeakInput ?? 0) > 0 || (catalogModel.offPeakOutput ?? 0) > 0) {
+          pricing.push({
+            provider_id: 'openkodo',
+            model_id: modelId,
+            tier: 'off_peak',
+            peak_utc_hours: null,
+            input: catalogModel.offPeakInput ?? 0,
+            output: catalogModel.offPeakOutput ?? 0,
+            cache_read: catalogModel.offPeakCacheRead ?? catalogModel.cacheRead ?? 0,
+            cache_write: catalogModel.cacheWrite
+          })
+        }
+      }
+      // The vendor's published five_hour_requests figure, verbatim — the
+      // user's call (2026-11-28): the pricing table is what a reader compares
+      // against, and the table's own basis (whatever it is) is the vendor's
+      // word. Week/month scale by the plan's published window ratios ($50 and
+      // $100 over the $25 5h budget → ×2 / ×4), so the three windows stay on
+      // ONE basis — the table's — instead of mixing it with the calculator's.
+      const published5h = limitRow.fiveHourRequests
+      const windowScale = {
+        weekly: okPlan.limits.weekly == null ? null : okPlan.limits.weekly / (okPlan.limits['5h'] ?? okPlan.limits.monthly),
+        monthly: okPlan.limits.monthly / (okPlan.limits['5h'] ?? okPlan.limits.monthly)
+      }
+      const publishedEstimates = published5h != null && published5h > 0
+        ? {
+            per5h: published5h,
+            perWeek: windowScale.weekly == null ? null : Math.round(published5h * windowScale.weekly),
+            perMonth: Math.round(published5h * windowScale.monthly)
+          }
+        : null
+      planModels.push({
+        plan_id: 'ok-go',
+        model_id: modelId,
+        monthly_credits_usd: limitRow.monthlyLimitUsd,
+        estimates: publishedEstimates
+          ? { per_5h: publishedEstimates.per5h, per_week: publishedEstimates.perWeek, per_month: publishedEstimates.perMonth }
+          : null,
+        sourceUrl: input.sourceUrls.openkodoPlans,
+        fetchedAt: input.fetchedAt,
+        note: `Synced ${input.fetchedAt.slice(0, 10)} from ${input.sourceUrls.openkodoPlans} — monthly limit $${limitRow.monthlyLimitUsd} is the published per-model cap; requests = the vendor's published five_hour_requests table verbatim, week/month scaled by the plan window ratios (×2/×4 of the $25 5h budget)`
       })
     }
   }

@@ -9,6 +9,8 @@
   --pc-plan-od-go: #7e22ce;
   --pc-plan-th-agent: #ea580c;
   --pc-plan-th-office: #b45309;
+  /* registry key is 'ok'; the variable follows the planId (ok-go) like the others */
+  --pc-plan-ok-go: #0891b2;
 }
 
 :root.dark,
@@ -19,6 +21,7 @@
   --pc-plan-od-go: #a855f7;
   --pc-plan-th-agent: #f97316;
   --pc-plan-th-office: #f59e0b;
+  --pc-plan-ok-go: #22d3ee; /* registry key 'ok', variable follows planId */
 }
 
 /*

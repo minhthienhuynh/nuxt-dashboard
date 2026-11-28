@@ -33,7 +33,7 @@ const {
   yTickFormat
 } = usePlanComparisonChartFrame(() => props.rows)
 
-// Six plans stack into one band per model, so a tall bar multiplied by 35 models:
+// Every plan stacks into one band per model, so a tall bar multiplied by 35 models:
 // 16px put the chart at 3420px (four screens), 12px keeps the bars separated
 // while cutting a quarter of the height.
 const BAR_H = 12

@@ -158,5 +158,32 @@ export const plans: Plan[] = [
       'monthly': 35
     },
     weekly_window_days: 7
+  },
+  {
+    id: 'ok-go',
+    provider_id: 'openkodo',
+    name: 'OpenKodo Go',
+    // List price $9.9/mo (plans API `price_cents: 990`; annual $99 is the
+    // pre-paid cycle, not stored). The docs also advertise a $4.9 first month
+    // with an invite code — promo-shaped, not stored.
+    monthly_price_usd: 9.9,
+    // One shared pool, not a per-model grant: "Included usage is spent first.
+    // Each request deducts its USD list-price cost from the plan allowance"
+    // and the per-model caps "apply on top of the balance ... No per-model
+    // cap exceeds the plan's own pool" (openkodo.dev/docs/billing). The $100
+    // pool is the plans API's `included_credits_micros`; the per-model monthly
+    // limits ($10-$100) are how much of that pool each model may draw — the
+    // same shape as the other pool plans.
+    monthly_credit_usd: 100,
+    has_api_access: true,
+    // Published as dollar windows: "credits_per_5h_micros" = $25 and
+    // "credits_per_week_micros" = $50 of the $100 monthly pool (plans API;
+    // the pricing page shows the same $25 / $50 / $100).
+    limits: {
+      '5h': 25,
+      'weekly': 50,
+      'monthly': 100
+    },
+    weekly_window_days: 7
   }
 ]

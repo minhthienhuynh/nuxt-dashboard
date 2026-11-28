@@ -1,4 +1,4 @@
-export type PlanComparisonPlanKey = 'cmd' | 'goat' | 'go' | 'od' | 'th' | 'th-office'
+export type PlanComparisonPlanKey = 'cmd' | 'goat' | 'go' | 'od' | 'th' | 'th-office' | 'ok'
 
 export interface PlanComparisonPlanColors {
   light: string
@@ -14,7 +14,8 @@ export interface PlanComparisonPlanMeta {
 }
 
 // Order matches the bar/tooltip series order: Command Code Go, Command Code
-// GOAT, OpenCode Go, OpenDesign Go, Token Harbor Agent, Token Harbor Office.
+// GOAT, OpenCode Go, OpenDesign Go, Token Harbor Agent, Token Harbor Office,
+// OpenKodo Go.
 // Colors use CSS variables with Light and Dark mode values defined in plan-chart.css.
 export const PLAN_COMPARISON_PLANS: PlanComparisonPlanMeta[] = [
   {
@@ -58,6 +59,13 @@ export const PLAN_COMPARISON_PLANS: PlanComparisonPlanMeta[] = [
     label: 'Token Harbor Office',
     color: 'var(--pc-plan-th-office)',
     colors: { light: '#b45309', dark: '#f59e0b' }
+  },
+  {
+    key: 'ok',
+    planId: 'ok-go',
+    label: 'OpenKodo Go',
+    color: 'var(--pc-plan-ok-go)',
+    colors: { light: '#0891b2', dark: '#22d3ee' }
   }
 ]
 

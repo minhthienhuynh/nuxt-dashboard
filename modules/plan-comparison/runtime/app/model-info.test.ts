@@ -71,6 +71,7 @@ function makeRow(name: string, overrides: Partial<EnrichedModelRow> = {}): Enric
     'od': { credit: null, request: null },
     'th': { credit: null, request: null },
     'th-office': { credit: null, request: null },
+    'ok': { credit: null, request: null },
     ...overrides
   }
 }
@@ -217,7 +218,8 @@ describe('funding values', () => {
       { label: 'OpenCode Go', value: '$50 usage · 1,000 req/mo' },
       { label: 'OpenDesign Go', value: '—' },
       { label: 'Token Harbor Agent', value: '—' },
-      { label: 'Token Harbor Office', value: '—' }
+      { label: 'Token Harbor Office', value: '—' },
+      { label: 'OpenKodo Go', value: '—' }
     ])
   })
 
@@ -267,7 +269,8 @@ describe('fundingWithPlans', () => {
       ['go', 'OpenCode Go', '$50 usage · 1,000 req/mo'],
       ['od', 'OpenDesign Go', '—'],
       ['th', 'Token Harbor Agent', '—'],
-      ['th-office', 'Token Harbor Office', '—']
+      ['th-office', 'Token Harbor Office', '—'],
+      ['ok', 'OpenKodo Go', '—']
     ])
     expect(fields.map(field => field.plan)).toEqual(PLAN_COMPARISON_PLANS)
   })
