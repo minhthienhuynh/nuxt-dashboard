@@ -50,8 +50,10 @@ const baseInput = {
   openDesignUsage: [],
   tokenHarborModels: [],
   tokenHarborBoosts: [],
+  openkodoLimits: [],
+  openkodoCatalog: [],
   fetchedAt: '2026-09-19T00:00:00.000Z',
-  sourceUrls: { goat: 'g', go: 'o', pricingLimits: 'p', openCodeGo: 'oc', openDesignPricing: 'odp', openDesignModels: 'odm', openDesignCredits: 'odc', tokenHarborModels: 'thm', tokenHarborPricing: 'thp' }
+  sourceUrls: { goat: 'g', go: 'o', pricingLimits: 'p', openCodeGo: 'oc', openDesignPricing: 'odp', openDesignModels: 'odm', openDesignCredits: 'odc', tokenHarborModels: 'thm', tokenHarborPricing: 'thp', openkodoPlans: 'okp' }
 }
 
 describe('matchName', () => {
@@ -762,5 +764,181 @@ describe('buildDatabase - TokenHarbor Office Pass', () => {
     expect(row?.monthly_credits_usd).toBe(70)
     expect(row?.estimates).toEqual({ per_5h: null, per_week: 16800, per_month: 67300 })
     expect(row?.note).toContain('Model Boost 2×')
+  })
+})
+
+describe('openkodo go rows', () => {
+  const okCatalog = [
+    {
+      code: 'glm-5.3-flash',
+      name: 'GLM-5.3 Flash',
+      vendor: 'Z.ai',
+      contextWindow: 1000000,
+      input: 0.15,
+      output: 0.5,
+      cacheRead: 0.03,
+      cacheWrite: null,
+      offPeakInput: null,
+      offPeakOutput: null,
+      offPeakCacheRead: null,
+      vision: false,
+      reasoning: true,
+      isActive: true
+    },
+    {
+      code: 'deepseek-v4.1-flash-1017',
+      name: 'DeepSeek V4.1 Flash 1017',
+      vendor: 'DeepSeek',
+      contextWindow: 1000000,
+      input: 0.3,
+      output: 1.2,
+      cacheRead: 0.006,
+      cacheWrite: null,
+      offPeakInput: 0.15,
+      offPeakOutput: 0.6,
+      offPeakCacheRead: 0.003,
+      vision: true,
+      reasoning: true,
+      isActive: true
+    },
+    {
+      code: 'gpt-6.2-sol',
+      name: 'GPT-6.2 Sol',
+      vendor: 'OpenAI',
+      contextWindow: 1000000,
+      input: 2,
+      output: 10,
+      cacheRead: 0.2,
+      cacheWrite: null,
+      offPeakInput: null,
+      offPeakOutput: null,
+      offPeakCacheRead: null,
+      vision: true,
+      reasoning: true,
+      isActive: true
+    }
+  ]
+  const okLimits = [
+    { planCode: 'go', code: 'glm-5.3-flash', monthlyLimitUsd: 66, fiveHourRequests: 7700 },
+    { planCode: 'go', code: 'deepseek-v4.1-flash-1017', monthlyLimitUsd: 100, fiveHourRequests: 56400 },
+    { planCode: 'go', code: 'gpt-6.2-sol', monthlyLimitUsd: 17, fiveHourRequests: 1200 },
+    { planCode: 'pro', code: 'glm-5.3-flash', monthlyLimitUsd: 132, fiveHourRequests: 15400 }
+  ]
+  // The CMD catalog entry the deepseek snapshot pin joins to.
+  const cmdFlash = makeModel({
+    id: 'deepseek/deepseek-v4.1-flash',
+    slug: 'deepseek-v4-1-flash',
+    name: 'DeepSeek V4.1 Flash',
+    vendor: 'DeepSeek',
+    minPlanName: 'Go'
+  })
+
+  it('emits rows with the published monthly cap and the published five_hour_requests table', () => {
+    const db = buildDatabase({ ...baseInput, goatModels: [makeModel(), cmdFlash], openkodoLimits: okLimits, openkodoCatalog: okCatalog })
+    const rows = db.plan_models.filter(p => p.plan_id === 'ok-go')
+    // Only the plan under comparison; the pro rows stay out.
+    expect(rows).toHaveLength(3)
+    const glm = rows.find(r => r.model_id === 'openkodo/glm-5-3-flash')
+    expect(glm?.monthly_credits_usd).toBe(66)
+    // Requests = the vendor's published five_hour_requests verbatim (7,700);
+    // week/month scale by the plan window ratios ($50/$25, $100/$25 → ×2/×4).
+    expect(glm?.estimates).toEqual({ per_5h: 7700, per_week: 15400, per_month: 30800 })
+    expect(glm?.note).toContain('Synced 2026-09-19 from okp')
+    expect(glm?.note).toContain('monthly limit $66 is the published per-model cap')
+  })
+
+  it('joins snapshot pins to the catalog model so pricing and metadata merge', () => {
+    const db = buildDatabase({ ...baseInput, goatModels: [makeModel(), cmdFlash], openkodoLimits: okLimits, openkodoCatalog: okCatalog })
+    // deepseek-v4.1-flash-1017 is the same model the CMD payload lists as
+    // deepseek/deepseek-v4.1-flash — the row joins it, no duplicate model.
+    const row = db.plan_models.find(p => p.plan_id === 'ok-go' && p.model_id === 'deepseek/deepseek-v4.1-flash')
+    expect(row?.monthly_credits_usd).toBe(100)
+    // The 5h figure is the vendor's published table verbatim (56,400 — the
+    // same number openkodo.dev/pricing displays); week/month scale by the
+    // plan window ratios ($50/$25, $100/$25 → ×2/×4).
+    expect(row?.estimates).toEqual({ per_5h: 56400, per_week: 112800, per_month: 225600 })
+    expect(db.models.filter(m => m.slug === 'deepseek-v4-1-flash')).toHaveLength(1)
+    // Both pricing tiers land on the joined model.
+    const tiers = db.pricing.filter(p => p.provider_id === 'openkodo' && p.model_id === 'deepseek/deepseek-v4.1-flash').map(p => p.tier)
+    expect(tiers).toEqual(['standard', 'off_peak'])
+    const offPeak = db.pricing.find(p => p.provider_id === 'openkodo' && p.model_id === 'deepseek/deepseek-v4.1-flash' && p.tier === 'off_peak')
+    expect(offPeak).toMatchObject({ input: 0.15, output: 0.6, cache_read: 0.003 })
+  })
+
+  it('adds catalog entries for OpenKodo-only models', () => {
+    const db = buildDatabase({ ...baseInput, goatModels: [makeModel(), cmdFlash], openkodoLimits: okLimits, openkodoCatalog: okCatalog })
+    const sol = db.models.find(m => m.id === 'openkodo/gpt-6-2-sol')
+    expect(sol).toMatchObject({ name: 'GPT-6.2 Sol', vendor: 'OpenAI', contextWindow: 1000000, inputCost: 2, outputCost: 10 })
+  })
+
+  it('drops limits codes the catalog dropped or marked inactive', () => {
+    const db = buildDatabase({
+      ...baseInput,
+      goatModels: [makeModel(), cmdFlash],
+      openkodoLimits: [
+        ...okLimits,
+        // A limits code the vendor removed from the catalog (old pinned Claude).
+        { planCode: 'go', code: 'claude-fable-5-1', monthlyLimitUsd: 10, fiveHourRequests: 700 }
+      ],
+      openkodoCatalog: [
+        ...okCatalog,
+        { ...okCatalog[0]!, code: 'glm-5.2', name: 'GLM-5.2', isActive: false }
+      ]
+    })
+    const rows = db.plan_models.filter(p => p.plan_id === 'ok-go')
+    expect(rows).toHaveLength(3)
+    // No row for the catalog-dropped pin...
+    expect(rows.find(r => r.model_id.includes('claude-fable'))).toBeUndefined()
+    // ...nor for the catalog model the vendor marked inactive.
+    expect(rows.find(r => r.model_id === 'openkodo/glm-5-2')).toBeUndefined()
+    // A dropped code leaves no trace in the catalog or the pricing table either.
+    expect(db.models.find(m => m.id.includes('claude-fable'))).toBeUndefined()
+    expect(db.models.find(m => m.id === 'openkodo/glm-5-2')).toBeUndefined()
+    expect(db.pricing.find(row => row.provider_id === 'openkodo' && row.model_id.includes('glm-5-2'))).toBeUndefined()
+  })
+
+  it('publishes no estimates when the vendor table has no 5h figure', () => {
+    const db = buildDatabase({
+      ...baseInput,
+      goatModels: [makeModel(), cmdFlash],
+      openkodoLimits: [
+        { planCode: 'go', code: 'glm-5.3-flash', monthlyLimitUsd: 66, fiveHourRequests: null },
+        { planCode: 'go', code: 'gpt-6.2-sol', monthlyLimitUsd: 17, fiveHourRequests: 0 }
+      ],
+      openkodoCatalog: okCatalog
+    })
+    const rows = db.plan_models.filter(p => p.plan_id === 'ok-go')
+    expect(rows).toHaveLength(2)
+    // A 0/null 5h figure would corrupt the log-scale dot chart — estimates stay
+    // null while the credit row survives.
+    expect(rows.every(row => row.estimates === null)).toBe(true)
+    expect(rows.map(row => row.monthly_credits_usd)).toEqual([66, 17])
+  })
+
+  it('pushes one pricing pair per resolved model id even when two codes join it', () => {
+    const db = buildDatabase({
+      ...baseInput,
+      goatModels: [makeModel(), cmdFlash],
+      openkodoLimits: [
+        // Both codes alias onto deepseek/deepseek-v4.1-flash.
+        { planCode: 'go', code: 'deepseek-v4.1-flash-1017', monthlyLimitUsd: 100, fiveHourRequests: 56400 },
+        { planCode: 'go', code: 'deepseek-v4.1-flash-1017', monthlyLimitUsd: 100, fiveHourRequests: 56400 }
+      ],
+      openkodoCatalog: okCatalog
+    })
+    const tiers = db.pricing.filter(row => row.provider_id === 'openkodo').map(row => row.tier)
+    expect(tiers).toEqual(['standard', 'off_peak'])
+  })
+
+  it('inherits the standard cache-read rate when the off-peak one is missing', () => {
+    const db = buildDatabase({
+      ...baseInput,
+      goatModels: [makeModel(), cmdFlash],
+      openkodoLimits: [{ planCode: 'go', code: 'deepseek-v4.1-flash-1017', monthlyLimitUsd: 100, fiveHourRequests: 56400 }],
+      openkodoCatalog: [{ ...okCatalog[1]!, offPeakCacheRead: null }]
+    })
+    const offPeak = db.pricing.find(row => row.provider_id === 'openkodo' && row.tier === 'off_peak')
+    // Falling back to 0 would advertise free cache reads off-peak.
+    expect(offPeak?.cache_read).toBe(0.006)
   })
 })

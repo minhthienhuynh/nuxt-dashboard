@@ -46,7 +46,7 @@ function makeModel(overrides: Partial<Model>): Model {
 function makeDatabase(models: Model[], planModels: PlanModelEstimate[]): PlanComparisonDatabase {
   return {
     providers: [{ id: 'command-code', name: 'Command Code' }],
-    plans: [makePlan('cmd-go'), makePlan('cmd-goat'), makePlan('oc-go'), makeOdPlan(), makeThPlan(), makeThOfficePlan()],
+    plans: [makePlan('cmd-go'), makePlan('cmd-goat'), makePlan('oc-go'), makeOdPlan(), makeThPlan(), makeThOfficePlan(), makeOkPlan()],
     models,
     pricing: [],
     plan_models: planModels
@@ -71,6 +71,17 @@ function makeThOfficePlan(overrides: Partial<Plan> = {}): Plan {
     monthly_price_usd: 9.99,
     monthly_credit_usd: 35,
     limits: { '5h': null, 'weekly': 8.75, 'monthly': 35 },
+    ...overrides
+  })
+}
+
+/** OpenKodo Go: one shared $100 pool with published $25/$50 windows. */
+function makeOkPlan(overrides: Partial<Plan> = {}): Plan {
+  return makePlan('ok-go', {
+    provider_id: 'openkodo',
+    monthly_price_usd: 9.9,
+    monthly_credit_usd: 100,
+    limits: { '5h': 25, 'weekly': 50, 'monthly': 100 },
     ...overrides
   })
 }
@@ -191,6 +202,9 @@ describe('normalizePlanComparisonDatabase - plan cards', () => {
     // OpenDesign publishes $18/5h and $55/7d against its $220 allocation.
     expect(cards.find(c => c.id === 'od-go')?.limitPercent)
       .toEqual({ '5h': 8.2, 'weekly': 25, 'monthly': 100 })
+    // OpenKodo publishes $25/5h and $50/7d against its $100 pool.
+    expect(cards.find(c => c.id === 'ok-go')?.limitPercent)
+      .toEqual({ '5h': 25, 'weekly': 50, 'monthly': 100 })
   })
 
   it('keeps a missing window missing instead of calling it 0%', () => {
@@ -303,7 +317,13 @@ describe('normalizePlanComparisonDatabase - plan selection (card checkboxes)', (
 
   it('reports the checked plans so the charts draw only those series', () => {
     const result = normalizePlanComparisonDatabase(db, baseFilters, { ...defaultPlanSelection(), th: false })
-    expect(result.selectedPlans.map(plan => plan.key)).toEqual(['cmd', 'goat', 'go', 'od', 'th-office'])
+    expect(result.selectedPlans.map(plan => plan.key)).toEqual(['cmd', 'goat', 'go', 'od', 'th-office', 'ok'])
+  })
+
+  it('drops the OpenKodo series when its card is unchecked', () => {
+    const result = normalizePlanComparisonDatabase(db, baseFilters, { ...defaultPlanSelection(), ok: false })
+    expect(result.selectedPlans.map(plan => plan.key)).not.toContain('ok')
+    expect(result.selectedPlans.map(plan => plan.key)).toEqual(['cmd', 'goat', 'go', 'od', 'th', 'th-office'])
   })
 
   it('drops a model only an unchecked plan funds', () => {
@@ -318,7 +338,7 @@ describe('normalizePlanComparisonDatabase - plan selection (card checkboxes)', (
 
   it('empties both charts when no plan is checked', () => {
     const result = normalizePlanComparisonDatabase(db, baseFilters, {
-      'cmd': false, 'goat': false, 'go': false, 'od': false, 'th': false, 'th-office': false
+      'cmd': false, 'goat': false, 'go': false, 'od': false, 'th': false, 'th-office': false, 'ok': false
     })
     expect(result.creditRows).toEqual([])
     expect(result.dotRows).toEqual([])

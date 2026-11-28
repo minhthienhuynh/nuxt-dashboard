@@ -6,15 +6,16 @@ import {
 } from './plan-colors'
 
 describe('PLAN_COMPARISON_PLANS', () => {
-  it('defines 6 supported plans in the registry', () => {
-    expect(PLAN_COMPARISON_PLANS).toHaveLength(6)
+  it('defines 7 supported plans in the registry', () => {
+    expect(PLAN_COMPARISON_PLANS).toHaveLength(7)
     expect(PLAN_COMPARISON_PLANS.map(p => p.key)).toEqual([
       'cmd',
       'goat',
       'go',
       'od',
       'th',
-      'th-office'
+      'th-office',
+      'ok'
     ])
   })
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { PLAN_COMPARISON_PLANS } from '../plan-colors'
 import { usePlanComparisonDatabase } from '../composables/usePlanComparisonDatabase'
 import '../plan-chart.css'
 
@@ -84,9 +85,9 @@ const isOldData = computed(() => {
 
     <div
       v-if="status === 'pending'"
-      class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
+      class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7"
     >
-      <USkeleton v-for="i in 6" :key="i" class="h-72 rounded-lg xl:h-[464px]" />
+      <USkeleton v-for="i in PLAN_COMPARISON_PLANS.length" :key="i" class="h-72 rounded-lg xl:h-[464px]" />
     </div>
 
     <template v-else>

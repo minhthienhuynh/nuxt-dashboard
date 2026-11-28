@@ -158,7 +158,10 @@ export function normalizePlanComparisonDatabase(db: PlanComparisonDatabase, filt
   // Charts follow the cards' checkboxes: a row is listed while at least one
   // SELECTED plan funds it (deselecting every plan leaves the charts empty
   // rather than silently showing everything again).
-  const selectedPlans = PLAN_COMPARISON_PLANS.filter(plan => selection[plan.key] !== false)
+  // A registry plan with no data yet (freshly added, cache still stale) must
+  // not reach the legends/tooltips: the card is already skipped, so the series
+  // would render empty slots with `—` values.
+  const selectedPlans = PLAN_COMPARISON_PLANS.filter(plan => selection[plan.key] !== false && planDataById.has(plan.planId))
   const fundedBySelected = (row: EnrichedModelRow): boolean =>
     selectedPlans.some(plan => row[plan.key].credit != null)
   const requestedBySelected = (row: EnrichedModelRow): boolean =>

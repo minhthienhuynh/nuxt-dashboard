@@ -16,5 +16,9 @@ export const providers: Provider[] = [
   {
     id: 'tokenharbor',
     name: 'Token Harbor'
+  },
+  {
+    id: 'openkodo',
+    name: 'OpenKodo'
   }
 ]

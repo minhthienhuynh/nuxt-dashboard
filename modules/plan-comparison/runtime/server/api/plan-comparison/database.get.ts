@@ -8,6 +8,7 @@ import { parseGoatEstimates, parseGoatModels } from '../../crawl/goat'
 import { parseGoPlanLimits, parsePricingLimits } from '../../crawl/ccpricing'
 import { parseOpenCodeApi, parseOpenCodeEstimates } from '../../crawl/opencode'
 import { parseOpenDesignAllowances, parseOpenDesignModels, parseOpenDesignMultipliers, parseOpenDesignUsage } from '../../crawl/opendesign'
+import { parseOpenkodoPlans } from '../../crawl/openkodo'
 import { parseTokenHarborBoosts, parseTokenHarborCatalogue } from '../../crawl/tokenharbor'
 import { crawledDatabaseSchema } from '../../crawl/schemas'
 import { AA_MODEL_SLUGS, fetchLeaderboardIntel, scoreFromLeaderboard } from '../../crawl/aa'
@@ -62,6 +63,21 @@ async function crawlFresh(): Promise<PlanComparisonPayload> {
   // the Model Boost badges the rule's estimate widget shows.
   const thModels = parseTokenHarborCatalogue(sources.tokenHarborModelsHtml)
   const thBoosts = parseTokenHarborBoosts(sources.tokenHarborPricingHtml)
+  // OpenKodo Go: the public plans API carries the plan definitions (pool,
+  // rolling windows), the per-model monthly limits and the model catalog.
+  const okParsed = parseOpenkodoPlans(sources.openkodoPlansJson)
+  // plans.ts stays the card's authority (same as CC/OC), but the same API call
+  // publishes the live card numbers — a mismatch means the vendor changed
+  // their plan, so warn instead of drifting silently.
+  const okGoMeta = okParsed.planMeta.find(plan => plan.code === 'go')
+  const okStatic = staticPlans.find(plan => plan.id === 'ok-go')
+  if (okGoMeta && okStatic) {
+    const expected = { priceUsd: okStatic.monthly_price_usd, poolUsd: okStatic.monthly_credit_usd, fiveHourCapUsd: okStatic.limits['5h'], weeklyCapUsd: okStatic.limits.weekly }
+    const live = { priceUsd: okGoMeta.monthlyPriceUsd, poolUsd: okGoMeta.poolUsd, fiveHourCapUsd: okGoMeta.fiveHourCapUsd, weeklyCapUsd: okGoMeta.weeklyCapUsd }
+    if (expected.priceUsd !== live.priceUsd || expected.poolUsd !== live.poolUsd || expected.fiveHourCapUsd !== live.fiveHourCapUsd || expected.weeklyCapUsd !== live.weeklyCapUsd) {
+      console.warn(`[plan-comparison] OpenKodo Go card drift — plans.ts ${JSON.stringify(expected)} vs live plans API ${JSON.stringify(live)}`)
+    }
+  }
   const built = buildDatabase({
     goatModels,
     goatEstimates: goatEstimates.rows,
@@ -80,6 +96,8 @@ async function crawlFresh(): Promise<PlanComparisonPayload> {
     openDesignUsage: odUsage,
     tokenHarborModels: thModels,
     tokenHarborBoosts: thBoosts,
+    openkodoLimits: okParsed.limits,
+    openkodoCatalog: okParsed.catalog,
     modelsDevJson: sources.modelsDevJson,
     fetchedAt,
     sourceUrls: {
@@ -91,7 +109,8 @@ async function crawlFresh(): Promise<PlanComparisonPayload> {
       openDesignModels: SOURCE_URLS.openDesignModels,
       openDesignCredits: SOURCE_URLS.openDesignCredits,
       tokenHarborModels: SOURCE_URLS.tokenHarborModels,
-      tokenHarborPricing: SOURCE_URLS.tokenHarborPricing
+      tokenHarborPricing: SOURCE_URLS.tokenHarborPricing,
+      openkodoPlans: SOURCE_URLS.openkodoPlans
     }
   })
   const validated = crawledDatabaseSchema.safeParse(built)

@@ -16,6 +16,10 @@ export const SOURCE_URLS = {
   // models page; the pricing page renders the Agent Pass request widget.
   tokenHarborModels: 'https://tokenharbor.ai/models',
   tokenHarborPricing: 'https://tokenharbor.ai/pricing',
+  // OpenKodo publishes its whole commercial state (plan definitions with the
+  // pool and rolling windows, per-model monthly limits, and the model catalog
+  // with rates) as public JSON — no key, no HTML.
+  openkodoPlans: 'https://openkodo.dev/api/public/plans',
   // Cross-provider model database, used only as a release-date fallback for the
   // models Command Code ships without one (~6 MB JSON, additive source).
   modelsDev: 'https://models.dev/api.json'
@@ -158,6 +162,8 @@ export interface CrawlSources {
   openDesignCreditsHtml: string
   tokenHarborModelsHtml: string
   tokenHarborPricingHtml: string
+  /** OpenKodo plans+limits+catalog JSON; empty when the site is unreachable. */
+  openkodoPlansJson: string
   /** models.dev catalog JSON; empty when the site is unreachable. */
   modelsDevJson: string
 }
@@ -174,6 +180,7 @@ export async function fetchSources(fetchImpl: FetchImpl = fetch): Promise<CrawlS
     openDesignCreditsHtml,
     tokenHarborModelsHtml,
     tokenHarborPricingHtml,
+    openkodoPlansJson,
     modelsDevJson
   ] = await Promise.all([
     fetchText(fetchImpl, SOURCE_URLS.goat),
@@ -186,6 +193,7 @@ export async function fetchSources(fetchImpl: FetchImpl = fetch): Promise<CrawlS
     fetchTextOptional(fetchImpl, SOURCE_URLS.openDesignCredits),
     fetchTextOptional(fetchImpl, SOURCE_URLS.tokenHarborModels),
     fetchTextOptional(fetchImpl, SOURCE_URLS.tokenHarborPricing),
+    fetchTextOptional(fetchImpl, SOURCE_URLS.openkodoPlans),
     fetchTextOptional(fetchImpl, SOURCE_URLS.modelsDev)
   ])
   return {
@@ -199,6 +207,7 @@ export async function fetchSources(fetchImpl: FetchImpl = fetch): Promise<CrawlS
     openDesignCreditsHtml,
     tokenHarborModelsHtml,
     tokenHarborPricingHtml,
+    openkodoPlansJson,
     modelsDevJson
   }
 }

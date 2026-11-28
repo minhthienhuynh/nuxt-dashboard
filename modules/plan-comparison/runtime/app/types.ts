@@ -16,7 +16,7 @@ export interface PlanLimits {
 
 /**
  * The same windows as a share of the plan's own pool — the only unit that reads
- * the same on all six cards, since $3 is 30% of Go's $10 pool but 3% of GOAT's
+ * the same on every card, since $3 is 30% of Go's $10 pool but 3% of GOAT's
  * $100. Percent, not dollars, is also what caps a request: a model's window is
  * that share of the model's own allocation.
  */

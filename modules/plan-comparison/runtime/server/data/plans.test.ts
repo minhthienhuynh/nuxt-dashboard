@@ -31,6 +31,10 @@ describe('plans - published card values', () => {
     // Office Pass: flat price ("cost the same amount every month, including
     // the first") and one shared $35 allowance.
     expect(byId('th-office')).toMatchObject({ monthly_price_usd: 9.99, monthly_credit_usd: 35 })
+    // OpenKodo Go: $9.9/mo and one shared $100 pool ("Included usage is spent
+    // first. Each request deducts its USD list-price cost from the plan
+    // allowance"), per-model caps on top ($10–$100).
+    expect(byId('ok-go')).toMatchObject({ monthly_price_usd: 9.9, monthly_credit_usd: 100 })
   })
 
   it('carries the published rolling windows', () => {
@@ -47,6 +51,11 @@ describe('plans - published card values', () => {
     // Same four-week cycle → $8.75 of the $35 per week; no 5-hour window.
     expect(byId('th-office')?.limits).toEqual({ '5h': null, 'weekly': 8.75, 'monthly': 35 })
     expect(byId('th-office')?.weekly_window_days).toBe(7)
+    // OpenKodo publishes the windows as dollar values on the plans API
+    // (credits_per_5h_micros = $25, credits_per_week_micros = $50) over the
+    // $100 pool; the 7-day cap is published, so the window days are pinned.
+    expect(byId('ok-go')?.limits).toEqual({ '5h': 25, 'weekly': 50, 'monthly': 100 })
+    expect(byId('ok-go')?.weekly_window_days).toBe(7)
   })
 
   it('keeps OpenCode Go windows as shares of each model limit', () => {
@@ -76,7 +85,8 @@ describe('plans - one shared pool each', () => {
       'oc-go': 60,
       'od-go': 60,
       'th-agent': 10,
-      'th-office': 35
+      'th-office': 35,
+      'ok-go': 100
     })
   })
 
