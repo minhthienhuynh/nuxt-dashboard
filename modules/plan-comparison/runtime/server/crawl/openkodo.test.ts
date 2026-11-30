@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { openkodoVendor, parseOpenkodoPlans } from './openkodo'
+import { openkodoRequestCostMicros, openkodoVendor, parseOpenkodoPlans } from './openkodo'
 
 // Trimmed copy of https://openkodo.dev/api/public/plans: plan definitions
 // carry micro-dollar money fields, `model_limits_detail` maps plan code →
@@ -189,5 +189,50 @@ describe('openkodo constants', () => {
     expect(openkodoVendor('deepseek')).toBe('DeepSeek')
     expect(openkodoVendor('unknown-lab')).toBe('unknown-lab')
     expect(openkodoVendor(null)).toBeNull()
+  })
+})
+
+describe('openkodoRequestCostMicros', () => {
+  // The pricing page's calculator shape (verified 2026-11-30): 100K input,
+  // 90% cache reads, 500 output — deepseek flash off-peak → 2,070μ$ exactly
+  // as the page's own 12,077-requests-per-5h row implies (25M ÷ 2,070).
+  it('prices one calculator request off-peak when the model has off-peak rates', () => {
+    const parsed = parseOpenkodoPlans(plansJson)
+    const flash = parsed.catalog.find(model => model.code === 'deepseek-v4.1-flash-1017')!
+    expect(openkodoRequestCostMicros(flash)).toBe(2_070)
+  })
+
+  // The widget's code falls back `offpeak_* || standard` per rate even though
+  // its label claims the "standard rate" — zero off-peak figures must mean
+  // standard pricing, never free tokens.
+  it('falls back to the standard rate when off-peak is absent or zero', () => {
+    const parsed = parseOpenkodoPlans(plansJson)
+    const glm = parsed.catalog.find(model => model.code === 'glm-5.3-flash')!
+    // 10K·$0.15 + 90K·$0.03 + 500·$0.5 = 4,450μ$.
+    expect(openkodoRequestCostMicros(glm)).toBe(4_450)
+  })
+
+  it('returns null when a needed rate is unpublished on both tiers', () => {
+    const parsed = parseOpenkodoPlans(plansJson)
+    const flash = parsed.catalog.find(model => model.code === 'deepseek-v4.1-flash-1017')!
+    // The off-peak rate alone is enough — only when BOTH tiers miss a rate is
+    // the cost unknowable.
+    expect(openkodoRequestCostMicros({ ...flash, output: null })).toBe(2_070)
+    expect(openkodoRequestCostMicros({ ...flash, input: null, offPeakInput: null })).toBeNull()
+    expect(openkodoRequestCostMicros({ ...flash, output: null, offPeakOutput: null })).toBeNull()
+    expect(openkodoRequestCostMicros({ ...flash, cacheRead: null, offPeakCacheRead: null })).toBeNull()
+  })
+
+  // The vendor widget falls back PER RATE, not per tier: one off-peak rate
+  // present while another is 0/absent mixes tiers within one request cost.
+  it('mixes tiers per rate when off-peak covers only some of them', () => {
+    const parsed = parseOpenkodoPlans(plansJson)
+    const flash = parsed.catalog.find(model => model.code === 'deepseek-v4.1-flash-1017')!
+    // Off-peak input ($0.15) + STANDARD cache read ($0.006) + off-peak output
+    // ($0.6): 10K·0.15 + 90K·0.006 + 500·0.6 = 2,340μ$ — neither pure tier.
+    expect(openkodoRequestCostMicros({ ...flash, offPeakCacheRead: 0 })).toBe(2_340)
+    // And a zero standard rate under a missing off-peak one is genuinely free,
+    // not a missing rate: 10K·0.15 + 90K·0 + 500·0.6 = 1,800μ$.
+    expect(openkodoRequestCostMicros({ ...flash, offPeakCacheRead: null, cacheRead: 0 })).toBe(1_800)
   })
 })
