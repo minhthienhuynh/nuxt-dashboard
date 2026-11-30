@@ -833,16 +833,18 @@ describe('openkodo go rows', () => {
     minPlanName: 'Go'
   })
 
-  it('emits rows with the published monthly cap and the published five_hour_requests table', () => {
+  it('emits rows with the published monthly cap and the page-derived request table', () => {
     const db = buildDatabase({ ...baseInput, goatModels: [makeModel(), cmdFlash], openkodoLimits: okLimits, openkodoCatalog: okCatalog })
     const rows = db.plan_models.filter(p => p.plan_id === 'ok-go')
     // Only the plan under comparison; the pro rows stay out.
     expect(rows).toHaveLength(3)
     const glm = rows.find(r => r.model_id === 'openkodo/glm-5-3-flash')
     expect(glm?.monthly_credits_usd).toBe(66)
-    // Requests = the vendor's published five_hour_requests verbatim (7,700);
-    // week/month scale by the plan window ratios ($50/$25, $100/$25 → ×2/×4).
-    expect(glm?.estimates).toEqual({ per_5h: 7700, per_week: 15400, per_month: 30800 })
+    // Requests = the pricing page's calculator shape. glm-5.3-flash has no
+    // off-peak rates, so cost = 10K·$0.15 + 90K·$0.03 + 500·$0.5 = 4,450μ$ and
+    // each window = floor(cap ÷ cost): $25/5h → 5,617 · $50 → 11,235 · $100 →
+    // 22,471 — the same numbers the vendor's table displays for the shape.
+    expect(glm?.estimates).toEqual({ per_5h: 5617, per_week: 11235, per_month: 22471 })
     expect(glm?.note).toContain('Synced 2026-09-19 from okp')
     expect(glm?.note).toContain('monthly limit $66 is the published per-model cap')
   })
@@ -853,10 +855,11 @@ describe('openkodo go rows', () => {
     // deepseek/deepseek-v4.1-flash — the row joins it, no duplicate model.
     const row = db.plan_models.find(p => p.plan_id === 'ok-go' && p.model_id === 'deepseek/deepseek-v4.1-flash')
     expect(row?.monthly_credits_usd).toBe(100)
-    // The 5h figure is the vendor's published table verbatim (56,400 — the
-    // same number openkodo.dev/pricing displays); week/month scale by the
-    // plan window ratios ($50/$25, $100/$25 → ×2/×4).
-    expect(row?.estimates).toEqual({ per_5h: 56400, per_week: 112800, per_month: 225600 })
+    // Requests = the pricing page's calculator shape, off-peak rates preferred:
+    // cost = 10K·$0.15 + 90K·$0.003 + 500·$0.6 = 2,070μ$ → $25/5h → 12,077 ·
+    // $50 → 24,154 · $100 → 48,309 (the page displays 12,077/5h for this model;
+    // its legacy API field still says 56,400 and is deliberately ignored).
+    expect(row?.estimates).toEqual({ per_5h: 12077, per_week: 24154, per_month: 48309 })
     expect(db.models.filter(m => m.slug === 'deepseek-v4-1-flash')).toHaveLength(1)
     // Both pricing tiers land on the joined model.
     const tiers = db.pricing.filter(p => p.provider_id === 'openkodo' && p.model_id === 'deepseek/deepseek-v4.1-flash').map(p => p.tier)
@@ -897,22 +900,52 @@ describe('openkodo go rows', () => {
     expect(db.pricing.find(row => row.provider_id === 'openkodo' && row.model_id.includes('glm-5-2'))).toBeUndefined()
   })
 
-  it('publishes no estimates when the vendor table has no 5h figure', () => {
+  it('publishes no estimates when the model publishes no rates', () => {
     const db = buildDatabase({
       ...baseInput,
       goatModels: [makeModel(), cmdFlash],
       openkodoLimits: [
         { planCode: 'go', code: 'glm-5.3-flash', monthlyLimitUsd: 66, fiveHourRequests: null },
-        { planCode: 'go', code: 'gpt-6.2-sol', monthlyLimitUsd: 17, fiveHourRequests: 0 }
+        { planCode: 'go', code: 'unrated-model', monthlyLimitUsd: 17, fiveHourRequests: 900 }
       ],
-      openkodoCatalog: okCatalog
+      openkodoCatalog: [
+        ...okCatalog,
+        // A limits code whose catalog entry carries no rates at all.
+        { ...okCatalog[0]!, code: 'unrated-model', name: 'Unrated', input: null, output: null, cacheRead: null, offPeakInput: null, offPeakOutput: null, offPeakCacheRead: null }
+      ]
     })
     const rows = db.plan_models.filter(p => p.plan_id === 'ok-go')
     expect(rows).toHaveLength(2)
-    // A 0/null 5h figure would corrupt the log-scale dot chart — estimates stay
-    // null while the credit row survives.
-    expect(rows.every(row => row.estimates === null)).toBe(true)
-    expect(rows.map(row => row.monthly_credits_usd)).toEqual([66, 17])
+    // A cost computed from missing rates would corrupt the log-scale dot chart
+    // — estimates stay null while the credit row survives.
+    expect(rows.find(row => row.model_id === 'openkodo/unrated-model')?.estimates).toBeNull()
+    // The rated model estimates normally; the legacy five_hour_requests field
+    // (null here, 900 there) never reaches the estimates either way.
+    expect(rows.find(row => row.model_id === 'openkodo/glm-5-3-flash')?.estimates)
+      .toEqual({ per_5h: 5617, per_week: 11235, per_month: 22471 })
+    // The note carries the plan's window caps straight from plans.ts, so it
+    // cannot drift when the plan's windows change.
+    expect(rows.find(row => row.model_id === 'openkodo/glm-5-3-flash')?.note)
+      .toContain('over the plan window caps ($25/5h · $50/7d · $100/mo)')
+  })
+
+  it('publishes no estimates when the rates price a request above the 5h cap', () => {
+    const db = buildDatabase({
+      ...baseInput,
+      goatModels: [makeModel(), cmdFlash],
+      openkodoLimits: [{ planCode: 'go', code: 'costly-model', monthlyLimitUsd: 100, fiveHourRequests: 0 }],
+      // Cost = 10K·$2,500 + 90K·$100 + 500·$3,000 = 35,500,000μ$ — above the
+      // $25 5h cap (25,000,000μ$), so per_5h would floor to 0.
+      openkodoCatalog: [
+        { ...okCatalog[0]!, code: 'costly-model', name: 'Costly', input: 2500, output: 3000, cacheRead: 100 }
+      ]
+    })
+    const row = db.plan_models.find(p => p.plan_id === 'ok-go' && p.model_id === 'openkodo/costly-model')
+    // A 0 estimate would send the dot chart's log-scale tick loop
+    // (`for (let t = lo; t <= hi;)` over scaleLog values) into an infinite
+    // spin — the credit row survives, the estimates do not.
+    expect(row?.estimates).toBeNull()
+    expect(row?.monthly_credits_usd).toBe(100)
   })
 
   it('pushes one pricing pair per resolved model id even when two codes join it', () => {

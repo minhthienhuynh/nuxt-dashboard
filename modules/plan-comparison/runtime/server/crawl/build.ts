@@ -9,7 +9,7 @@ import type { OpenDesignAllowanceRow, OpenDesignCatalogModel, OpenDesignMultipli
 import type { TokenHarborBoostRow, TokenHarborModel } from './tokenharbor'
 import { TOKEN_HARBOR_AGENT_CAPS, TOKEN_HARBOR_MODEL_ALIASES, TOKEN_HARBOR_OFFICE_CAPS, TOKEN_HARBOR_REQUEST_SHAPE, isAgentPassModel, isOfficePassModel, tokenHarborRequestCost, tokenHarborVendor } from './tokenharbor'
 import type { OpenkodoCatalogModel, OpenkodoLimitRow } from './openkodo'
-import { OPENKODO_MODEL_ALIASES, openkodoCatalogEntry } from './openkodo'
+import { OPENKODO_MODEL_ALIASES, openkodoCatalogEntry, openkodoRequestCostMicros } from './openkodo'
 import { designCreditBaseline } from './opendesign'
 import { familyReleaseDate, RELEASE_DATE_OVERRIDES } from './release-dates'
 import { indexModelsDev, modelsDevReleaseDate } from './models-dev'
@@ -692,17 +692,20 @@ export function buildDatabase(input: BuildInput): BuiltDatabase {
   // funds on that model — the same shape as the other pool plans. The caps and
   // the catalog rates come straight from the vendor's public plans API.
   //
-  // Requests: the vendor's published per-model `five_hour_requests` table,
-  // taken verbatim (user decision 2026-11-28 — the table is what their pricing
-  // page displays, so the dataset mirrors it). Week/month scale by the plan's
-  // own window ratios: the weekly cap is $50 and the monthly pool $100 over
-  // the $25 5h budget → ×2 and ×4, keeping all three windows on the table's
-  // basis. Provenance of the table, for the record: it is anchored to OpenCode
-  // Go's published numbers (deepseek flash: 56,400 = OC's live 43,300 × 1.303,
-  // the vendor's "+30%" claim; GLM-5.3 ×0.55 follows the limit ratio but
-  // K3.1 Pro ×1.2 does not despite a 3.5× lower allowance — hand-assembled,
-  // not computed), which is why it does not reconcile with the monthly limits
-  // and why the previous calculator-derived numbers were replaced.
+  // Requests: the vendor's pricing page derives its published request table
+  // from the "Estimate your month" calculator (user decision 2026-11-30,
+  // replacing the previous "five_hour_requests verbatim" rule): one request =
+  // 100K input (90% cache reads) + 500 output, off-peak rates preferred —
+  // `openkodoRequestCostMicros()` mirrors the page's formula exactly, and the
+  // per-window figures are the window's own cap divided by that cost. This
+  // matches the page's displayed table digit for digit (verified 2026-11-30:
+  // deepseek economy 15,096 · flash-1017 12,077 · haiku-5-5 11,627 ·
+  // glm-5.3 631 per 5h = floor($25 / cost)). The payload's legacy
+  // `five_hour_requests` field is NOT used anymore: it still carries the old
+  // hand-assembled table (deepseek 56,400, anchored to OpenCode's numbers ×
+  // per-model factors) that the vendor's own pricing page no longer displays,
+  // so the two published sources contradict each other and the page — what a
+  // reader actually compares against — wins.
   if (input.openkodoLimits.length > 0) {
     const okPlan = planById('ok-go')
     const okCatalogByCode = new Map(input.openkodoCatalog.map(model => [model.code, model]))
@@ -761,22 +764,24 @@ export function buildDatabase(input: BuildInput): BuiltDatabase {
           })
         }
       }
-      // The vendor's published five_hour_requests figure, verbatim — the
-      // user's call (2026-11-28): the pricing table is what a reader compares
-      // against, and the table's own basis (whatever it is) is the vendor's
-      // word. Week/month scale by the plan's published window ratios ($50 and
-      // $100 over the $25 5h budget → ×2 / ×4), so the three windows stay on
-      // ONE basis — the table's — instead of mixing it with the calculator's.
-      const published5h = limitRow.fiveHourRequests
-      const windowScale = {
-        weekly: okPlan.limits.weekly == null ? null : okPlan.limits.weekly / (okPlan.limits['5h'] ?? okPlan.limits.monthly),
-        monthly: okPlan.limits.monthly / (okPlan.limits['5h'] ?? okPlan.limits.monthly)
-      }
-      const publishedEstimates = published5h != null && published5h > 0
+      // The pricing page's calculator-derived request estimate (see the block
+      // comment above): each window = its own cap ÷ the per-request cost, so
+      // per_5h/per_week/per_month stay on one basis — the page's — instead of
+      // the stale legacy `five_hour_requests` field. The 5h figure gates the
+      // whole estimate (it is the smallest window and the chart's log-scale
+      // dot plot loops `for (let t = lo; t <= hi;)` over these values — a 0
+      // from a cost above the 5h cap would make `Math.log10(0)` = -Infinity
+      // and spin that loop forever); with monthly ≥ 5h cap, per_5h > 0 keeps
+      // per_month > 0 too.
+      const requestCost = openkodoRequestCostMicros(catalogModel)
+      const per5h = requestCost != null && requestCost > 0 && okPlan.limits['5h'] != null
+        ? Math.floor(okPlan.limits['5h'] * 1e6 / requestCost)
+        : 0
+      const publishedEstimates = per5h > 0
         ? {
-            per5h: published5h,
-            perWeek: windowScale.weekly == null ? null : Math.round(published5h * windowScale.weekly),
-            perMonth: Math.round(published5h * windowScale.monthly)
+            per5h,
+            perWeek: okPlan.limits.weekly == null ? null : Math.floor(okPlan.limits.weekly * 1e6 / requestCost!),
+            perMonth: Math.floor(okPlan.limits.monthly * 1e6 / requestCost!)
           }
         : null
       planModels.push({
@@ -788,7 +793,7 @@ export function buildDatabase(input: BuildInput): BuiltDatabase {
           : null,
         sourceUrl: input.sourceUrls.openkodoPlans,
         fetchedAt: input.fetchedAt,
-        note: `Synced ${input.fetchedAt.slice(0, 10)} from ${input.sourceUrls.openkodoPlans} — monthly limit $${limitRow.monthlyLimitUsd} is the published per-model cap; requests = the vendor's published five_hour_requests table verbatim, week/month scaled by the plan window ratios (×2/×4 of the $25 5h budget)`
+        note: `Synced ${input.fetchedAt.slice(0, 10)} from ${input.sourceUrls.openkodoPlans} — monthly limit $${limitRow.monthlyLimitUsd} is the published per-model cap; requests = the pricing page's calculator shape (100K input, 90% cache reads, 500 output, off-peak rates preferred) over the plan window caps ($${okPlan.limits['5h']}/5h · $${okPlan.limits.weekly}/7d · $${okPlan.limits.monthly}/mo), matching the page's published table; the payload's legacy five_hour_requests field is stale and unused`
       })
     }
   }

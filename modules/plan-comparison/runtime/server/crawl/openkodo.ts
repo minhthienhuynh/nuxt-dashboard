@@ -5,7 +5,11 @@ import type { Model } from '../../app/types'
  * APIs — no key, no HTML to scrape:
  * - `GET /api/public/plans` — plan definitions (price, pool, rolling windows)
  *   plus `model_limits` / `model_limits_detail`: the per-model monthly cap in
- *   micro-dollars and the vendor's own requests-per-5-hours estimate, per plan.
+ *   micro-dollars and a legacy requests-per-5-hours field, per plan. The
+ *   payload's `five_hour_requests` is stale vendor data (the old hand-assembled
+ *   table their pricing page no longer displays) — parsed for payload fidelity
+ *   but NOT used for estimates; `openkodoRequestCostMicros()` below derives
+ *   them from the page's calculator formula instead.
  *   The payload's `models` array carries the same catalog objects as
  *   `GET /api/public/models`, so one fetch covers both.
  */
@@ -31,8 +35,9 @@ export interface OpenkodoCatalogModel {
 /**
  * Per-model limits row of one plan (`model_limits_detail.<plan>[code]`):
  * the published monthly cap is a dollar value ("Monthly limit is the dollar
- * value of that model's allowance"), the request count the vendor's own
- * 5-hour estimate.
+ * value of that model's allowance"). `fiveHourRequests` is the payload's
+ * legacy 5-hour field — stale vendor data kept for payload fidelity only;
+ * buildDatabase derives estimates from `openkodoRequestCostMicros()` instead.
  */
 export interface OpenkodoLimitRow {
   planCode: string
@@ -181,6 +186,31 @@ export function parseOpenkodoPlans(json: string): OpenkodoParsed {
 
 export const OPENKODO_MODEL_ALIASES: Record<string, string> = {
   'deepseek-v4.1-flash-1017': 'deepseek/deepseek-v4.1-flash'
+}
+
+/**
+ * Cost of one "Estimate your month" request in micro-dollars — the shape the
+ * vendor's pricing page derives its published request table from (verified
+ * 2026-11-30 against the page's own numbers): 100K input (90% served from
+ * cache) + 500 output, priced off-peak when the model publishes off-peak
+ * rates. The widget's code falls back `offpeak_* || standard` per rate even
+ * though its label claims the "standard rate", so zero off-peak figures mean
+ * standard pricing, not free tokens.
+ *
+ * Rates are dollars per 1M tokens, so 10K uncached + 90K cached + 500 output
+ * tokens cost `10_000·in + 90_000·cache + 500·out` micro-dollars. The result
+ * is rounded to whole micro-dollars ON PURPOSE: the vendor's own widget
+ * (`Math.round(... / 1e6)` on micro-dollar rates) does the same, and mirroring
+ * it digit-for-digit is the requirement — the ≤0.5μ$ distortion it can add is
+ * the vendor's distortion, not ours. Returns null when any of the three rates
+ * is unpublished.
+ */
+export function openkodoRequestCostMicros(model: OpenkodoCatalogModel): number | null {
+  const input = model.offPeakInput && model.offPeakInput > 0 ? model.offPeakInput : model.input
+  const output = model.offPeakOutput && model.offPeakOutput > 0 ? model.offPeakOutput : model.output
+  const cacheRead = model.offPeakCacheRead && model.offPeakCacheRead > 0 ? model.offPeakCacheRead : model.cacheRead
+  if (input == null || output == null || cacheRead == null) return null
+  return Math.round(10_000 * input + 90_000 * cacheRead + 500 * output)
 }
 
 /**
